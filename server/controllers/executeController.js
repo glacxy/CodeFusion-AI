@@ -22,10 +22,90 @@ const { getLanguageConfig, getSupportedLanguages } = require("../utils/languageM
  * @returns {string}
  */
 function resolveStatus(result) {
-  if (result.compileOutput && result.exitCode !== 0) return "Compilation Error";
+  if (result.compileFailed) return "Compilation Error";
+  if (result.runStatus === "TO") return "Time Limit Exceeded";
+  if (result.runStatus === "OL") return "Output Limit Exceeded";
+  if (result.runStatus) return "Runtime Error";
   if (result.exitCode !== 0) return "Runtime Error";
   if (result.stderr && !result.stdout) return "Runtime Error";
   return "Accepted";
+}
+
+function handlePistonError(err, res, operation) {
+  console.error(`[executeController] ${operation} failed:`, err.message);
+
+  if (err.code === "PISTON_RUNTIME_NOT_FOUND") {
+    return res.status(422).json({
+      success: false,
+      error: "Language unavailable",
+      detail: "The selected language is not installed on the execution service.",
+    });
+  }
+
+  if (err.code === "PISTON_CONFIG_ERROR") {
+    return res.status(503).json({
+      success: false,
+      error: "Execution service is not configured",
+      detail: "Set PISTON_API_URL to the remote Piston API v2 root in the backend environment.",
+    });
+  }
+
+  if (err.response?.status === 401 || err.response?.status === 403) {
+    return res.status(503).json({
+      success: false,
+      error: "Execution service authorization required",
+      detail: "Configure a valid Piston API key or a reachable self-hosted Piston service.",
+    });
+  }
+
+  if (err.response?.status === 429) {
+    return res.status(429).json({
+      success: false,
+      error: "Execution rate limit reached",
+      detail: "The execution service is busy. Please wait a moment and retry.",
+    });
+  }
+
+  if (
+    ["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "ECONNRESET", "ERR_NETWORK"].includes(
+      err.code
+    )
+  ) {
+    return res.status(503).json({
+      success: false,
+      error: "Execution service unavailable",
+      detail: "The code execution service could not be reached. Please try again later.",
+    });
+  }
+
+  if (
+    err.code === "ECONNABORTED" ||
+    err.code === "ETIMEDOUT" ||
+    err.message?.toLowerCase().includes("timeout")
+  ) {
+    return res.status(504).json({
+      success: false,
+      error: "Execution timed out",
+      detail: "The code execution service did not respond in time. Please try again.",
+    });
+  }
+
+  if (err.response) {
+    const statusCode = err.response.status >= 500 ? 502 : 400;
+    return res.status(statusCode).json({
+      success: false,
+      error: "Execution service rejected the request",
+      detail: typeof err.response.data?.message === "string"
+        ? err.response.data.message
+        : "The execution service could not process this request.",
+    });
+  }
+
+  return res.status(502).json({
+    success: false,
+    error: "Execution failed",
+    detail: "The code execution service returned an unexpected response.",
+  });
 }
 
 // ─── Controllers ─────────────────────────────────────────────────────────────
@@ -40,29 +120,11 @@ const getRuntimes = async (req, res) => {
     return res.json({
       success: true,
       mode: pistonService.PISTON_MODE,
-      baseUrl: pistonService.BASE_URL,
       count: runtimes.length,
       runtimes,
     });
   } catch (err) {
-    console.error("[executeController] getRuntimes failed:", err.message);
-
-    if (err.code === "ECONNREFUSED" || err.code === "ENOTFOUND") {
-      return res.status(503).json({
-        success: false,
-        error: "Piston is unavailable",
-        detail: `Could not connect to Piston at ${pistonService.BASE_URL}. ` +
-          (pistonService.PISTON_MODE === "docker"
-            ? "Is the Docker container running? Try: docker compose up -d"
-            : "Is your internet connection working?"),
-      });
-    }
-
-    return res.status(500).json({
-      success: false,
-      error: "Failed to fetch runtimes",
-      detail: err.message,
-    });
+    return handlePistonError(err, res, "getRuntimes");
   }
 };
 
@@ -161,47 +223,7 @@ const executeCode = async (req, res) => {
       status,
     });
   } catch (err) {
-    console.error("[executeController] execute failed:", err.message);
-
-    // ── Axios / network errors ────────────────────────────────────────────
-    if (err.code === "ECONNREFUSED" || err.code === "ENOTFOUND") {
-      return res.status(503).json({
-        success: false,
-        error: "Piston is unavailable",
-        detail: `Could not connect to Piston at ${pistonService.BASE_URL}. ` +
-          (pistonService.PISTON_MODE === "docker"
-            ? "Is the Docker container running? Try: docker compose up -d"
-            : "Is your internet connection working?"),
-      });
-    }
-
-    if (err.code === "ECONNABORTED" || err.message?.toLowerCase().includes("timeout")) {
-      return res.status(504).json({
-        success: false,
-        error: "Execution timed out",
-        detail: `Piston did not respond within ${process.env.PISTON_TIMEOUT || 15000}ms`,
-      });
-    }
-
-    // ── Piston HTTP errors (4xx / 5xx from Piston itself) ─────────────────
-    if (err.response) {
-      const pistonStatus = err.response.status;
-      const pistonMessage =
-        err.response.data?.message || err.response.data || "Unknown Piston error";
-
-      return res.status(pistonStatus >= 500 ? 502 : 400).json({
-        success: false,
-        error: "Piston returned an error",
-        detail: String(pistonMessage),
-      });
-    }
-
-    // ── Unexpected errors ─────────────────────────────────────────────────
-    return res.status(500).json({
-      success: false,
-      error: "Internal server error",
-      detail: "An unexpected error occurred during code execution",
-    });
+    return handlePistonError(err, res, "execute");
   }
 };
 

@@ -1,0 +1,11 @@
+{$PISTON_DOMAIN} {
+	@authorized header Authorization {$PISTON_API_KEY}
+
+	handle @authorized {
+		reverse_proxy piston:2000
+	}
+
+	handle {
+		respond "Unauthorized" 401
+	}
+}

@@ -10,7 +10,7 @@ import { API_PREFIX } from "../config";
 
 const API = axios.create({
   baseURL: API_PREFIX,
-  timeout: 20000, // 20s — generous client timeout, server has its own 15s Piston timeout
+  timeout: 40000,
 });
 
 /**

@@ -34,6 +34,8 @@ return ( <div className="min-h-screen bg-gradient-to-br from-black via-purple-95
     <button
       onClick={() => {
         localStorage.removeItem("token");
+        localStorage.removeItem("username");
+        localStorage.removeItem("userId");
         navigate("/login");
       }}
       className="bg-red-600 px-4 py-2 rounded-xl hover:bg-red-700"

@@ -1,0 +1,33 @@
+services:
+  piston:
+    image: ghcr.io/engineer-man/piston
+    restart: unless-stopped
+    privileged: true
+    expose:
+      - "2000"
+    volumes:
+      - piston-data:/piston
+    environment:
+      PISTON_DISABLE_NETWORKING: "true"
+
+  proxy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on:
+      - piston
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      PISTON_DOMAIN: ${PISTON_DOMAIN:?Set PISTON_DOMAIN in .env}
+      PISTON_API_KEY: ${PISTON_API_KEY:?Set PISTON_API_KEY in .env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+volumes:
+  piston-data:
+  caddy-data:
+  caddy-config:

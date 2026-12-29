@@ -3,6 +3,7 @@ require("dotenv").config();
 const express = require("express");
 const cors = require("cors");
 const http = require("http");
+const mongoose = require("mongoose");
 const { Server } = require("socket.io");
 const connectDB = require("./config/db");
 const authRoutes = require("./routes/authRoutes");
@@ -15,7 +16,11 @@ const server = http.createServer(app);
 const roomParticipants = new Map();
 const roomCodeState = new Map();
 
-const allowedOrigins = ["http://localhost:5173", "http://127.0.0.1:5173", process.env.CLIENT_URL].filter(Boolean);
+const allowedOrigins = [
+  "http://localhost:5173",
+  "http://127.0.0.1:5173",
+  process.env.CLIENT_URL || "https://code-fusion-ai-beta.vercel.app",
+].filter(Boolean);
 
 const io = new Server(server, {
   cors: {
@@ -130,7 +135,11 @@ app.use("/api/execute", executeRoutes);
 app.use("/api/ai", aiRoutes);
 
 app.get("/db-test", (req, res) => {
-  res.json({ ok: true, message: "DB test route working" });
+  const connected = mongoose.connection.readyState === 1;
+  res.status(connected ? 200 : 503).json({
+    ok: connected,
+    message: connected ? "MongoDB connected" : "MongoDB unavailable",
+  });
 });
 
 app.get("/", (req, res) => {
