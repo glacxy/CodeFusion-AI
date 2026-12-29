@@ -5,11 +5,35 @@
 const axios = require("axios");
 
 const PISTON_MODE = (process.env.PISTON_MODE || "public").toLowerCase();
-const DOCKER_BASE = (process.env.PISTON_URL || "http://localhost:2000").replace(/\/$/, "");
+const configuredPistonUrl = process.env.PISTON_URL?.replace(/\/$/, "");
+const isProduction = process.env.NODE_ENV === "production";
+const isLoopbackUrl = (url) =>
+  /^https?:\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0)(:\d+)?(?:\/|$)/i.test(url);
+const DOCKER_BASE =
+  configuredPistonUrl || (isProduction ? "" : "http://localhost:2000");
 const PUBLIC_BASE = (process.env.PISTON_PUBLIC_URL || "https://emkc.org").replace(/\/$/, "");
 const TIMEOUT_MS = parseInt(process.env.PISTON_TIMEOUT || "15000", 10);
 
-const BASE_URL = PISTON_MODE === "docker" ? DOCKER_BASE : PUBLIC_BASE;
+let CONFIG_ERROR = null;
+
+if (PISTON_MODE === "external" && !configuredPistonUrl) {
+  CONFIG_ERROR = "Set PISTON_URL to the base URL of a deployed, reachable Piston service.";
+} else if (isProduction && (PISTON_MODE === "docker" || PISTON_MODE === "external")) {
+  if (!configuredPistonUrl) {
+    CONFIG_ERROR =
+      "Set PISTON_URL in the backend environment to the base URL of a deployed, reachable Piston service.";
+  } else if (isLoopbackUrl(configuredPistonUrl)) {
+    CONFIG_ERROR =
+      "PISTON_URL points to localhost, which is not reachable from Render. Deploy Piston and set PISTON_URL to its reachable base URL in the Render backend environment.";
+  }
+}
+const BASE_URL = CONFIG_ERROR
+  ? ""
+  : PISTON_MODE === "docker"
+    ? DOCKER_BASE
+    : PISTON_MODE === "external"
+      ? configuredPistonUrl || ""
+      : PUBLIC_BASE;
 const RUNTIMES_ENDPOINT = `${BASE_URL}/api/v2/runtimes`;
 const EXECUTE_ENDPOINT = `${BASE_URL}/api/v2/execute`;
 
@@ -118,4 +142,5 @@ module.exports = {
   invalidateRuntimeCache,
   PISTON_MODE,
   BASE_URL,
+  CONFIG_ERROR,
 };

@@ -13,11 +13,25 @@ export default function CodeExplanation({ code, language }) {
   const [error, setError] = useState(null);
 
   const handleExplain = async () => {
+    if (!code?.trim()) {
+      setError("There is no code to explain. Add code to the editor and try again.");
+      return;
+    }
+
     setLoading(true);
     setError(null);
     try {
       const response = await explainCode(code, language);
-      setResult(response.data);
+      const explanation = response?.data;
+      if (
+        !explanation ||
+        typeof explanation.simpleExplanation !== "string" ||
+        typeof explanation.logicBreakdown !== "string" ||
+        !Array.isArray(explanation.keyConcepts)
+      ) {
+        throw new Error("The AI service returned an incomplete explanation. Please try again.");
+      }
+      setResult(explanation);
     } catch (err) {
       setError(err.response?.data?.detail || err.message || "Failed to explain code");
     } finally {
@@ -38,7 +52,7 @@ export default function CodeExplanation({ code, language }) {
 
           <button
             onClick={handleExplain}
-            disabled={loading}
+            disabled={loading || !code?.trim()}
             className="w-full bg-blue-600 hover:bg-blue-700 disabled:bg-gray-400 text-white font-semibold py-2 px-4 rounded-lg transition"
           >
             {loading ? (
@@ -77,11 +91,38 @@ export default function CodeExplanation({ code, language }) {
           </div>
 
           {/* Key Concepts */}
-          {result.keyConepts && result.keyConepts.length > 0 && (
+          {result.importantFunctions?.length > 0 && (
+            <div className="bg-indigo-50 border border-indigo-200 rounded-lg p-4">
+              <h3 className="font-semibold text-indigo-900 mb-2">⚙️ Important Functions:</h3>
+              <ul className="list-disc space-y-1 pl-5 text-indigo-800">
+                {result.importantFunctions.map((item, idx) => <li key={idx}>{item}</li>)}
+              </ul>
+            </div>
+          )}
+
+          {result.importantVariables?.length > 0 && (
+            <div className="bg-indigo-50 border border-indigo-200 rounded-lg p-4">
+              <h3 className="font-semibold text-indigo-900 mb-2">🔎 Important Variables:</h3>
+              <ul className="list-disc space-y-1 pl-5 text-indigo-800">
+                {result.importantVariables.map((item, idx) => <li key={idx}>{item}</li>)}
+              </ul>
+            </div>
+          )}
+
+          {result.algorithms?.length > 0 && (
+            <div className="bg-purple-50 border border-purple-200 rounded-lg p-4">
+              <h3 className="font-semibold text-purple-900 mb-2">🧠 Logic and Algorithms:</h3>
+              <ul className="list-disc space-y-1 pl-5 text-purple-800">
+                {result.algorithms.map((item, idx) => <li key={idx}>{item}</li>)}
+              </ul>
+            </div>
+          )}
+
+          {(result.keyConcepts || result.keyConepts)?.length > 0 && (
             <div className="bg-orange-50 border border-orange-200 rounded-lg p-4">
               <h3 className="font-semibold text-orange-900 mb-2">📚 Key Concepts:</h3>
               <div className="flex flex-wrap gap-2">
-                {result.keyConepts.map((concept, idx) => (
+                {(result.keyConcepts || result.keyConepts).map((concept, idx) => (
                   <span
                     key={idx}
                     className="bg-orange-200 text-orange-900 px-3 py-1 rounded-full text-sm"
@@ -99,6 +140,11 @@ export default function CodeExplanation({ code, language }) {
             <pre className="bg-white border border-gray-300 rounded p-3 overflow-x-auto">
               <code className="text-sm text-gray-800">{result.example}</code>
             </pre>
+          </div>
+
+          <div className="bg-cyan-50 border border-cyan-200 rounded-lg p-4">
+            <h3 className="font-semibold text-cyan-900 mb-2">📤 Expected Output:</h3>
+            <p className="text-cyan-800 whitespace-pre-wrap">{result.expectedOutput}</p>
           </div>
 
           <button

@@ -30,25 +30,51 @@ const protect = async (req, res, next) => {
   }
 };
 
+const optionalProtect = async (req, res, next) => {
+  const authHeader = req.headers.authorization;
+
+  if (!authHeader || !authHeader.startsWith("Bearer ")) {
+    return next();
+  }
+
+  let decoded;
+  try {
+    decoded = jwt.verify(authHeader.split(" ")[1], process.env.JWT_SECRET);
+  } catch {
+    return next();
+  }
+
+  try {
+    const user = await User.findById(decoded.id);
+    if (user) req.user = user;
+    return next();
+  } catch (error) {
+    next(error);
+  }
+};
+
 const authenticateSocket = async (socket, next) => {
   const token = socket.handshake.auth?.token;
 
   if (!token) {
-    return next(new Error("Not authorized"));
+    socket.data.user = null;
+    return next();
   }
 
   let decoded;
   try {
     decoded = jwt.verify(token, process.env.JWT_SECRET);
   } catch {
-    return next(new Error("Not authorized"));
+    socket.data.user = null;
+    return next();
   }
 
   try {
     const user = await User.findById(decoded.id);
 
     if (!user) {
-      return next(new Error("Not authorized"));
+      socket.data.user = null;
+      return next();
     }
 
     socket.data.user = user;
@@ -58,4 +84,4 @@ const authenticateSocket = async (socket, next) => {
   }
 };
 
-module.exports = { protect, authenticateSocket };
+module.exports = { protect, optionalProtect, authenticateSocket };

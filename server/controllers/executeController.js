@@ -16,6 +16,31 @@ const { getLanguageConfig, getSupportedLanguages } = require("../utils/languageM
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
+const respondIfPistonIsUnconfigured = (res) => {
+  if (!pistonService.CONFIG_ERROR) return false;
+
+  res.status(503).json({
+    success: false,
+    error: "Piston is not configured",
+    detail: pistonService.CONFIG_ERROR,
+  });
+  return true;
+};
+
+const getPistonUnavailableDetail = () => {
+  const detail = `Could not connect to Piston at ${pistonService.BASE_URL}. `;
+
+  if (process.env.NODE_ENV === "production" || pistonService.PISTON_MODE === "external") {
+    return detail +
+      "Verify PISTON_URL points to a running Piston deployment reachable from the backend.";
+  }
+
+  return detail +
+    (pistonService.PISTON_MODE === "docker"
+      ? "Is the Docker container running? Try: docker compose up -d"
+      : "Is your internet connection working?");
+};
+
 /**
  * Classifies an execution result into a human-readable status string.
  * @param {object} result  Result object from pistonService.executeCode
@@ -35,6 +60,8 @@ function resolveStatus(result) {
  * Returns the raw list of runtimes installed in Piston.
  */
 const getRuntimes = async (req, res) => {
+  if (respondIfPistonIsUnconfigured(res)) return;
+
   try {
     const runtimes = await pistonService.getRuntimes();
     return res.json({
@@ -51,10 +78,7 @@ const getRuntimes = async (req, res) => {
       return res.status(503).json({
         success: false,
         error: "Piston is unavailable",
-        detail: `Could not connect to Piston at ${pistonService.BASE_URL}. ` +
-          (pistonService.PISTON_MODE === "docker"
-            ? "Is the Docker container running? Try: docker compose up -d"
-            : "Is your internet connection working?"),
+        detail: getPistonUnavailableDetail(),
       });
     }
 
@@ -128,6 +152,8 @@ const executeCode = async (req, res) => {
     });
   }
 
+  if (respondIfPistonIsUnconfigured(res)) return;
+
   // ── Execute ───────────────────────────────────────────────────────────────
 
   console.log(`[executeController] execute request — language="${language}" codeLen=${code.length}`);
@@ -168,10 +194,7 @@ const executeCode = async (req, res) => {
       return res.status(503).json({
         success: false,
         error: "Piston is unavailable",
-        detail: `Could not connect to Piston at ${pistonService.BASE_URL}. ` +
-          (pistonService.PISTON_MODE === "docker"
-            ? "Is the Docker container running? Try: docker compose up -d"
-            : "Is your internet connection working?"),
+        detail: getPistonUnavailableDetail(),
       });
     }
 

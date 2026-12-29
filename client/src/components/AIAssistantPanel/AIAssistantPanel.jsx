@@ -15,23 +15,36 @@ import CodeExplanation from "./CodeExplanation";
 export default function AIAssistantPanel({ 
   isOpen, 
   onClose, 
+  activeFeature = "error",
   code, 
   language, 
   errorMessage,
   selectedCode 
 }) {
-  const [activeTab, setActiveTab] = useState("error");
-  const [aiAvailable, setAiAvailable] = useState(false);
+  const [activeTab, setActiveTab] = useState(activeFeature);
+  const [aiCapabilities, setAiCapabilities] = useState({
+    available: false,
+    claudeAvailable: false,
+    explainAvailable: false,
+  });
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     const checkAI = async () => {
       try {
         const status = await checkAIStatus();
-        setAiAvailable(status.available);
+        setAiCapabilities({
+          available: Boolean(status.available),
+          claudeAvailable: Boolean(status.claudeAvailable),
+          explainAvailable: Boolean(status.explainAvailable),
+        });
       } catch (error) {
         console.error("Failed to check AI status:", error);
-        setAiAvailable(false);
+        setAiCapabilities({
+          available: false,
+          claudeAvailable: false,
+          explainAvailable: false,
+        });
       } finally {
         setLoading(false);
       }
@@ -68,12 +81,12 @@ export default function AIAssistantPanel({
               <p className="text-gray-600">Checking AI availability...</p>
             </div>
           </div>
-        ) : !aiAvailable ? (
+        ) : !aiCapabilities.available ? (
           <div className="flex-1 flex items-center justify-center bg-yellow-50 border border-yellow-200 m-6 rounded-lg">
             <div className="text-center">
               <p className="text-yellow-800 text-lg font-semibold mb-2">⚠️ AI Service Not Available</p>
               <p className="text-yellow-700">
-                Please configure the Claude API key (CLAUDE_API_KEY environment variable) to use AI features.
+                Configure GROQ_API_KEY for code explanations or CLAUDE_API_KEY for the other AI tools.
               </p>
             </div>
           </div>
@@ -81,7 +94,7 @@ export default function AIAssistantPanel({
           <>
             {/* Tabs */}
             <div className="border-b border-gray-200 bg-gray-50 px-6 flex gap-2">
-              {errorMessage && (
+              {aiCapabilities.claudeAvailable && errorMessage && (
                 <button
                   onClick={() => setActiveTab("error")}
                   className={`px-4 py-3 font-medium transition ${
@@ -93,62 +106,69 @@ export default function AIAssistantPanel({
                   🐛 Error Explanation
                 </button>
               )}
-              {selectedCode && (
+              <button
+                onClick={() => setActiveTab("explain")}
+                className={`px-4 py-3 font-medium transition ${
+                  activeTab === "explain"
+                    ? "border-b-2 border-blue-600 text-blue-600"
+                    : "text-gray-600 hover:text-gray-900"
+                }`}
+              >
+                📝 Explain Code
+              </button>
+              {aiCapabilities.claudeAvailable && (
                 <button
-                  onClick={() => setActiveTab("explain")}
+                  onClick={() => setActiveTab("optimize")}
                   className={`px-4 py-3 font-medium transition ${
-                    activeTab === "explain"
+                    activeTab === "optimize"
                       ? "border-b-2 border-blue-600 text-blue-600"
                       : "text-gray-600 hover:text-gray-900"
                   }`}
                 >
-                  📝 Explain Code
+                  ⚡ Optimize
                 </button>
               )}
-              <button
-                onClick={() => setActiveTab("optimize")}
-                className={`px-4 py-3 font-medium transition ${
-                  activeTab === "optimize"
-                    ? "border-b-2 border-blue-600 text-blue-600"
-                    : "text-gray-600 hover:text-gray-900"
-                }`}
-              >
-                ⚡ Optimize
-              </button>
-              <button
-                onClick={() => setActiveTab("review")}
-                className={`px-4 py-3 font-medium transition ${
-                  activeTab === "review"
-                    ? "border-b-2 border-blue-600 text-blue-600"
-                    : "text-gray-600 hover:text-gray-900"
-                }`}
-              >
-                🔍 Review
-              </button>
+              {aiCapabilities.claudeAvailable && (
+                <button
+                  onClick={() => setActiveTab("review")}
+                  className={`px-4 py-3 font-medium transition ${
+                    activeTab === "review"
+                      ? "border-b-2 border-blue-600 text-blue-600"
+                      : "text-gray-600 hover:text-gray-900"
+                  }`}
+                >
+                  🔍 Review
+                </button>
+              )}
             </div>
 
             {/* Content */}
             <div className="flex-1 overflow-y-auto">
-              {activeTab === "error" && errorMessage && (
+              {aiCapabilities.claudeAvailable && activeTab === "error" && errorMessage && (
                 <ErrorExplanation 
                   code={code} 
                   errorMessage={errorMessage} 
                   language={language} 
                 />
               )}
-              {activeTab === "explain" && selectedCode && (
+              {activeTab === "explain" && aiCapabilities.explainAvailable && (
                 <CodeExplanation 
-                  code={selectedCode} 
+                  code={selectedCode || code}
                   language={language} 
                 />
               )}
-              {activeTab === "optimize" && (
+              {activeTab === "explain" && !aiCapabilities.explainAvailable && (
+                <p className="p-6 text-gray-700">
+                  Code explanations are unavailable until GROQ_API_KEY is configured on the backend.
+                </p>
+              )}
+              {aiCapabilities.claudeAvailable && activeTab === "optimize" && (
                 <CodeOptimization 
                   code={code} 
                   language={language} 
                 />
               )}
-              {activeTab === "review" && (
+              {aiCapabilities.claudeAvailable && activeTab === "review" && (
                 <CodeReview 
                   code={code} 
                   language={language} 

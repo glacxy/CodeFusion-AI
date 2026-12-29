@@ -20,7 +20,12 @@ function CreateRoom() {
         token
       );
 
-      console.log(response.data);
+      if (response.data?.inviteToken && response.data?._id) {
+        localStorage.setItem(
+          `codefusion-room-invite:${response.data._id}`,
+          response.data.inviteToken
+        );
+      }
 
       alert("Room Created Successfully 🚀");
 

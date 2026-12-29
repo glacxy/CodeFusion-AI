@@ -14,6 +14,7 @@ const executeRoutes = require("./routes/executeRoutes");
 const aiRoutes = require("./routes/aiRoutes");
 const Room = require("./models/Room");
 const { authenticateSocket } = require("./middleware/authMiddleware");
+const { isValidInviteToken } = require("./services/roomInviteService");
 
 
 
@@ -70,23 +71,30 @@ const handleJoinRoom = async (socket, payload) => {
   }
 
   try {
-    const authorizedRoom = await Room.findOne({
-      _id: roomId,
-      host: socket.data.user._id,
-    }).select("_id");
+    const authorizedRoom = await Room.findById(roomId).select(
+      "+inviteTokenHash host"
+    );
+    const user = socket.data.user;
+    const isOwner =
+      authorizedRoom &&
+      user &&
+      String(authorizedRoom.host) === String(user._id);
+    const hasInviteAccess =
+      authorizedRoom &&
+      typeof payload === "object" &&
+      isValidInviteToken(authorizedRoom, payload.inviteToken);
 
-    if (!authorizedRoom) {
+    if (!authorizedRoom || (!isOwner && !hasInviteAccess)) {
       socket.emit("roomError", { message: "Room not found or access denied" });
       return;
     }
 
     const room = getOrCreateRoom(roomId);
-    const user = socket.data.user;
     const participant = {
       socketId: socket.id,
-      userId: user._id.toString(),
-      username: user.username,
-      isHost: room.size === 0,
+      userId: user?._id.toString() || null,
+      username: user?.username || "Guest",
+      isHost: Boolean(isOwner),
       joinedAt: Date.now(),
     };
 

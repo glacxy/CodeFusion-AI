@@ -5,11 +5,13 @@ const {
   createRoom,
   getRooms,
   getRoom,
+  issueRoomInvite,
 } = require("../controllers/roomController");
-const { protect } = require("../middleware/authMiddleware");
+const { protect, optionalProtect } = require("../middleware/authMiddleware");
 
 router.post("/create", protect, createRoom);
 router.get("/", protect, getRooms);
-router.get("/:roomId", protect, getRoom);
+router.get("/:roomId", optionalProtect, getRoom);
+router.post("/:roomId/invite", protect, issueRoomInvite);
 
 module.exports = router;

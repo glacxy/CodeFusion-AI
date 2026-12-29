@@ -16,12 +16,17 @@ const aiService = require("../services/aiService");
  * Check if AI features are available
  */
 const getStatus = (req, res) => {
+  const claudeAvailable = aiService.isConfigured();
+  const explainAvailable = aiService.isExplainConfigured();
   return res.json({
     success: true,
-    available: aiService.isConfigured(),
-    message: aiService.isConfigured()
-      ? "AI features are available"
-      : "Claude API key not configured. Set CLAUDE_API_KEY environment variable.",
+    available: claudeAvailable || explainAvailable,
+    claudeAvailable,
+    explainAvailable,
+    message:
+      claudeAvailable || explainAvailable
+        ? "AI features are available"
+        : "Configure GROQ_API_KEY to enable code explanations.",
   });
 };
 
@@ -202,17 +207,17 @@ const reviewCode = async (req, res) => {
  *   { code: string, language: string }
  *
  * Response:
- *   { success: true, data: { simpleExplanation, logicBreakdown, purpose, example, keyConepts } }
+ *   { success: true, data: { simpleExplanation, logicBreakdown, purpose, example, expectedOutput } }
  */
 const explainCode = async (req, res) => {
   const { code, language } = req.body || {};
 
   // Validation
-  if (!code || typeof code !== "string") {
+  if (typeof code !== "string" || !code.trim()) {
     return res.status(400).json({
       success: false,
       error: "Validation failed",
-      detail: "`code` is required and must be a string",
+      detail: "`code` is required and must not be empty",
     });
   }
 
@@ -224,11 +229,11 @@ const explainCode = async (req, res) => {
     });
   }
 
-  if (!aiService.isConfigured()) {
+  if (!aiService.isExplainConfigured()) {
     return res.status(503).json({
       success: false,
       error: "AI service not configured",
-      detail: "Claude API key not set. Contact administrator.",
+      detail: "Groq API key not set. Contact administrator.",
     });
   }
 
@@ -241,7 +246,7 @@ const explainCode = async (req, res) => {
     });
   } catch (error) {
     console.error("[aiController] explain failed:", error.message);
-    return res.status(500).json({
+    return res.status(error.statusCode || 500).json({
       success: false,
       error: "Failed to explain code",
       detail: error.message,

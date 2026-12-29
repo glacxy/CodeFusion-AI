@@ -11,6 +11,10 @@ const roomSchema = new mongoose.Schema(
       ref: "User",
       required: true,
     },
+    inviteTokenHash: {
+      type: String,
+      select: false,
+    },
     participants: [
       {
         type: mongoose.Schema.Types.ObjectId,

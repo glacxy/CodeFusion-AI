@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { useLocation, useNavigate, useParams } from "react-router-dom";
 import Editor from "@monaco-editor/react";
 
 import ChatBox from "../components/ChatBox";
@@ -8,7 +8,7 @@ import Tabs from "../components/Tabs";
 import OutputConsole from "../components/OutputConsole/OutputConsole";
 import AIAssistantPanel from "../components/AIAssistantPanel/AIAssistantPanel";
 import { executeCode } from "../api/executeApi";
-import { getRoomById } from "../api/roomApi";
+import { createRoomInvite, getRoomById } from "../api/roomApi";
 import socket from "../Socket";
 
 const initialFiles = {
@@ -46,7 +46,9 @@ const normalizeFileName = (fileName) => fileName.trim().replace(/^\/+/, "");
 
 function Room() {
   const { roomId } = useParams();
+  const location = useLocation();
   const navigate = useNavigate();
+  const inviteToken = new URLSearchParams(location.search).get("invite");
   const socketRef = useRef(null);
   const lastRemoteEditorValueRef = useRef(null);
 
@@ -67,6 +69,7 @@ function Room() {
   const [toastMessage, setToastMessage] = useState("");
   const [inviteUrl, setInviteUrl] = useState("");
   const [isAIOpen, setIsAIOpen] = useState(false);
+  const [activeAIFeature, setActiveAIFeature] = useState("explain");
   const [selectedCode, setSelectedCode] = useState("");
   const editorRef = useRef(null);
 
@@ -76,39 +79,57 @@ function Room() {
     if (!roomId) return;
 
     const token = localStorage.getItem("token");
-    if (!token) {
-      navigate(`/login?redirect=${encodeURIComponent(`/room/${roomId}`)}`);
-      return;
-    }
-
+    const storedInviteToken = localStorage.getItem(`codefusion-room-invite:${roomId}`);
     let active = true;
 
-    getRoomById(roomId, token)
-      .then(() => {
+    getRoomById(roomId, token, inviteToken || storedInviteToken)
+      .then(async (response) => {
         if (!active) return;
         setVerifiedRoomId(roomId);
-        setInviteUrl(`${window.location.origin}/room/${roomId}`);
+        const frontendUrl = import.meta.env.VITE_APP_URL || window.location.origin;
+        let roomInviteToken = inviteToken;
+
+        if (response.data?.isOwner) {
+          const storageKey = `codefusion-room-invite:${roomId}`;
+          roomInviteToken = response.data.inviteValid
+            ? inviteToken || localStorage.getItem(storageKey)
+            : null;
+
+          if (!roomInviteToken && token) {
+            try {
+              const inviteResponse = await createRoomInvite(roomId, token);
+              roomInviteToken = inviteResponse.data?.inviteToken;
+              if (roomInviteToken) {
+                localStorage.setItem(storageKey, roomInviteToken);
+              }
+            } catch (error) {
+              console.error("Failed to create room invite link:", error);
+              if (active) setToastMessage("Unable to create an invite link.");
+            }
+          }
+        }
+
+        if (!active) return;
+        if (roomInviteToken) {
+          setInviteUrl(
+            `${frontendUrl.replace(/\/$/, "")}/room/${roomId}?invite=${encodeURIComponent(roomInviteToken)}`
+          );
+        } else {
+          setInviteUrl("");
+        }
       })
       .catch((error) => {
         if (!active) return;
-        if (error.response?.status === 401) {
-          localStorage.removeItem("token");
-          localStorage.removeItem("username");
-          localStorage.removeItem("userId");
-          navigate(`/login?redirect=${encodeURIComponent(`/room/${roomId}`)}`);
-          return;
-        }
         setRoomAccessError({
           roomId,
-          message:
-            error.response?.data?.message || "Unable to verify room access.",
+          message: error.response?.data?.message || "Unable to verify room access.",
         });
       });
 
     return () => {
       active = false;
     };
-  }, [navigate, roomId]);
+  }, [inviteToken, roomId]);
 
   useEffect(() => {
     if (!toastMessage) return;
@@ -121,17 +142,12 @@ function Room() {
     if (verifiedRoomId !== roomId) return;
 
     const token = localStorage.getItem("token");
-    if (!token) {
-      navigate(`/login?redirect=${encodeURIComponent(`/room/${roomId}`)}`);
-      return;
-    }
-
     socketRef.current = socket;
-    socket.auth = { token };
+    socket.auth = token ? { token } : {};
 
     const joinCurrentRoom = () => {
       if (!roomId) return;
-      socket.emit("joinRoom", { roomId });
+      socket.emit("joinRoom", { roomId, inviteToken });
     };
 
     const handleConnect = () => {
@@ -231,7 +247,7 @@ function Room() {
       socket.disconnect();
       socketRef.current = null;
     };
-  }, [navigate, roomId, verifiedRoomId]);
+  }, [inviteToken, roomId, verifiedRoomId]);
 
   const emitCodeState = (nextFiles, nextCurrentFile) => {
     const socket = socketRef.current;
@@ -416,13 +432,14 @@ function Room() {
     editorRef.current = editor;
 
     // Handle text selection
-    editor.onDidChangeCursorSelection((e) => {
+    editor.onDidChangeCursorSelection(() => {
       const selection = editor.getSelectedText();
       setSelectedCode(selection);
     });
   };
 
-  const openAIPanel = (feature = null) => {
+  const openAIPanel = (feature = "explain") => {
+    setActiveAIFeature(feature);
     setIsAIOpen(true);
   };
 
@@ -592,9 +609,9 @@ function Room() {
   <div className="mb-4 flex gap-2">
     <button
       onClick={() => openAIPanel("explain")}
-      disabled={!selectedCode}
+      disabled={!(files[currentFile] || "").trim()}
       className="rounded bg-purple-600 px-3 py-2 text-sm font-semibold hover:bg-purple-700 disabled:cursor-not-allowed disabled:opacity-60"
-      title="Explain the selected code"
+      title="Explain the selected code or current file"
     >
       📖 Explain
     </button>
@@ -756,8 +773,10 @@ function Room() {
 
       {/* AI Assistant Panel */}
       <AIAssistantPanel
+        key={activeAIFeature}
         isOpen={isAIOpen}
         onClose={() => setIsAIOpen(false)}
+        activeFeature={activeAIFeature}
         code={files[currentFile] || ""}
         language={language}
         errorMessage={output && !output.success ? (output.error || output.stderr) : null}

@@ -13,12 +13,17 @@ Authorization: `Bearer ${token}`,
 });
 };
 
-export const getRoomById = (roomId, token) => {
-return API.get(`/rooms/${encodeURIComponent(roomId)}`, {
-headers: {
-Authorization: `Bearer ${token}`,
-},
-});
+export const getRoomById = (roomId, token, inviteToken) => {
+const config = {};
+
+if (token) {
+config.headers = { Authorization: `Bearer ${token}` };
+}
+if (inviteToken) {
+config.params = { invite: inviteToken };
+}
+
+return API.get(`/rooms/${encodeURIComponent(roomId)}`, config);
 };
 
 export const getRooms = (token) => {
@@ -26,5 +31,13 @@ return API.get("/rooms", {
 headers: {
 Authorization: `Bearer ${token}`,
 }, 
+});
+};
+
+export const createRoomInvite = (roomId, token) => {
+return API.post(`/rooms/${encodeURIComponent(roomId)}/invite`, {}, {
+headers: {
+Authorization: `Bearer ${token}`,
+},
 });
 };
