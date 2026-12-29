@@ -17,6 +17,16 @@ const roomSchema = new mongoose.Schema(
         ref: "User",
       },
     ],
+    inviteNonce: {
+      type: String,
+      select: false,
+      default: null,
+    },
+    inviteExpiresAt: {
+      type: Date,
+      select: false,
+      default: null,
+    },
   },
   { timestamps: true }
 );

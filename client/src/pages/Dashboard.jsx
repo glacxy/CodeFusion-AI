@@ -146,6 +146,13 @@ return ( <div className="min-h-screen bg-gradient-to-br from-black via-purple-95
               <p className="text-xs text-gray-400">
                 ID: {room._id}
               </p>
+              <button
+                type="button"
+                onClick={() => navigate(`/room/${room._id}`)}
+                className="mt-2 rounded bg-purple-600 px-3 py-1 text-sm hover:bg-purple-700"
+              >
+                Open room
+              </button>
             </div>
           ))}
         </div>

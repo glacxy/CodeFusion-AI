@@ -8,6 +8,8 @@ function ChatBox({
   inviteUrl = "",
   onCopyInvite,
   onShareInvite,
+  isRoomOwner = false,
+  onRevokeInvite,
   currentUserName = "",
 }) {
   const handleSubmit = (event) => {
@@ -78,7 +80,9 @@ function ChatBox({
             Invite Friends
           </h3>
           <div className="rounded border border-[#3c3c3c] bg-[#1e1e1e] p-2.5">
-            <p className="break-all text-sm text-[#d4d4d4]">{inviteUrl}</p>
+            <p className="break-all text-sm text-[#d4d4d4]">
+              {inviteUrl || (isRoomOwner ? "Copy Link to create an invitation." : "")}
+            </p>
           </div>
           <div className="mt-2 flex gap-2">
             <button
@@ -96,6 +100,15 @@ function ChatBox({
               Share
             </button>
           </div>
+          {isRoomOwner ? (
+            <button
+              type="button"
+              onClick={onRevokeInvite}
+              className="mt-2 w-full rounded border border-[#5a3030] px-2.5 py-1.5 text-xs text-[#f48771] hover:bg-[#3a2020]"
+            >
+              Revoke invitation links
+            </button>
+          ) : null}
         </section>
       </div>
 

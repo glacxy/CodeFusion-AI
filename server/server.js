@@ -10,6 +10,7 @@ const authRoutes = require("./routes/authRoutes");
 const roomRoutes = require("./routes/roomRoutes");
 const executeRoutes = require("./routes/executeRoutes");
 const aiRoutes = require("./routes/aiRoutes");
+const authorizeRoomSocket = require("./socket/authorizeRoomSocket");
 
 const app = express();
 const server = http.createServer(app);
@@ -49,17 +50,22 @@ const broadcastRoomUsers = (roomId) => {
   io.to(roomId).emit("room_users", participants);
 };
 
+io.use(authorizeRoomSocket);
+
 const handleJoinRoom = (socket, payload) => {
   const roomId = typeof payload === "string" ? payload : payload?.roomId || payload?.room;
-  if (!roomId) return;
+  const access = socket.data.roomAccess;
+  if (!roomId || !access || roomId !== access.roomId) {
+    socket.emit("roomJoinError", { message: "Room access denied" });
+    return;
+  }
 
   const room = getOrCreateRoom(roomId);
-  const user = typeof payload === "object" && payload?.user ? payload.user : {};
   const participant = {
     socketId: socket.id,
-    userId: user.id || user.userId || null,
-    username: user.username || user.name || `Guest-${socket.id.slice(0, 4)}`,
-    isHost: room.size === 0,
+    userId: access.userId,
+    username: access.username,
+    isHost: access.isOwner,
     joinedAt: Date.now(),
   };
 
@@ -69,10 +75,15 @@ const handleJoinRoom = (socket, payload) => {
   room.set(socket.id, participant);
 
   const participants = serializeParticipants(room);
-  const state = roomCodeState.get(roomId) || { files: {}, currentFile: null };
+  const existingState = roomCodeState.get(roomId);
+  const state = existingState || { files: {}, currentFile: null };
   socket.emit("room_users", participants);
   socket.emit("join_room", { roomId, participant, participants });
-  socket.emit("roomJoined", { roomId, participants });
+  socket.emit("roomJoined", {
+    roomId,
+    participants,
+    hasCodeState: Boolean(existingState),
+  });
   if (state.currentFile || Object.keys(state.files || {}).length) {
     socket.emit("receiveCode", { roomId, ...state });
   }
@@ -87,18 +98,39 @@ io.on("connection", (socket) => {
   socket.on("join_room", (payload) => handleJoinRoom(socket, payload));
 
   socket.on("sendMessage", (data) => {
-    if (!data?.roomId) return;
+    if (
+      !data?.roomId ||
+      data.roomId !== socket.data.roomAccess?.roomId ||
+      !socket.data.joinedRooms?.has(data.roomId)
+    ) return;
     io.to(data.roomId).emit("receiveMessage", data);
   });
 
   socket.on("codeChange", (payload) => {
-    if (!payload?.roomId) return;
+    if (
+      !payload?.roomId ||
+      payload.roomId !== socket.data.roomAccess?.roomId ||
+      !socket.data.joinedRooms?.has(payload.roomId)
+    ) return;
     const roomId = payload.roomId;
     roomCodeState.set(roomId, {
       files: payload.files || {},
       currentFile: payload.currentFile || null,
     });
     socket.to(roomId).emit("receiveCode", payload);
+  });
+
+  socket.on("switchFile", (payload) => {
+    if (
+      !payload?.roomId ||
+      payload.roomId !== socket.data.roomAccess?.roomId ||
+      !socket.data.joinedRooms?.has(payload.roomId)
+    ) return;
+    const state = roomCodeState.get(payload.roomId);
+    if (state) {
+      state.currentFile = payload.currentFile || state.currentFile;
+    }
+    socket.to(payload.roomId).emit("switchFile", payload);
   });
 
   socket.on("disconnect", () => {

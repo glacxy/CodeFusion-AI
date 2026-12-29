@@ -20,3 +20,30 @@ Authorization: `Bearer ${token}`,
 }, 
 });
 };
+
+export const getRoom = (roomId, token) =>
+  API.get(`/rooms/${encodeURIComponent(roomId)}`, {
+    headers: {
+      Authorization: `Bearer ${token}`,
+    },
+  });
+
+export const createRoomInvite = (roomId, token) =>
+  API.post(`/rooms/${encodeURIComponent(roomId)}/invite`, {}, {
+    headers: {
+      Authorization: `Bearer ${token}`,
+    },
+  });
+
+export const revokeRoomInvite = (roomId, token) =>
+  API.delete(`/rooms/${encodeURIComponent(roomId)}/invite`, {
+    headers: {
+      Authorization: `Bearer ${token}`,
+    },
+  });
+
+export const joinRoomWithInvite = (roomId, inviteToken, displayName) =>
+  API.post(`/rooms/${encodeURIComponent(roomId)}/join`, {
+    inviteToken,
+    displayName,
+  });

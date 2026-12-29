@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { useLocation, useNavigate, useParams } from "react-router-dom";
 import Editor from "@monaco-editor/react";
 import { io } from "socket.io-client";
 
@@ -9,6 +9,12 @@ import Tabs from "../components/Tabs";
 import OutputConsole from "../components/OutputConsole/OutputConsole";
 import AIAssistantPanel from "../components/AIAssistantPanel/AIAssistantPanel";
 import { executeCode } from "../api/executeApi";
+import {
+  createRoomInvite,
+  getRoom,
+  joinRoomWithInvite,
+  revokeRoomInvite,
+} from "../api/roomApi";
 import { SOCKET_URL } from "../config";
 
 const initialFiles = {
@@ -47,6 +53,7 @@ const normalizeFileName = (fileName) => fileName.trim().replace(/^\/+/, "");
 function Room() {
   const { roomId } = useParams();
   const navigate = useNavigate();
+  const location = useLocation();
   const socketRef = useRef(null);
   const lastRemoteEditorValueRef = useRef(null);
 
@@ -64,25 +71,89 @@ function Room() {
   const [roomUsers, setRoomUsers] = useState([]);
   const [toastMessage, setToastMessage] = useState("");
   const [inviteUrl, setInviteUrl] = useState("");
+  const [roomName, setRoomName] = useState("");
+  const [roomAccessStatus, setRoomAccessStatus] = useState("checking");
+  const [roomAccessError, setRoomAccessError] = useState("");
+  const [isRoomOwner, setIsRoomOwner] = useState(false);
+  const [guestDisplayName, setGuestDisplayName] = useState(
+    () => localStorage.getItem("username") || localStorage.getItem("roomGuestName") || ""
+  );
   const [isAIOpen, setIsAIOpen] = useState(false);
   const [aiFeature, setAIFeature] = useState("review");
   const [selectedCode, setSelectedCode] = useState("");
   const editorRef = useRef(null);
+  const filesRef = useRef(files);
+  const currentFileRef = useRef(currentFile);
 
-  const currentUserName = localStorage.getItem("username") || "Guest";
-  const currentUserId = localStorage.getItem("userId") || "";
+  const invitationToken = new URLSearchParams(location.hash.slice(1)).get("invite") || "";
+  const currentUserName = isRoomOwner
+    ? localStorage.getItem("username") || "Room owner"
+    : guestDisplayName.trim();
 
   useEffect(() => {
-    if (!roomId) return;
+    filesRef.current = files;
+    currentFileRef.current = currentFile;
+  }, [files, currentFile]);
 
-    const token = localStorage.getItem("token");
-    if (!token) {
-      navigate(`/login?redirect=${encodeURIComponent(`/room/${roomId}`)}`);
-      return;
-    }
+  useEffect(() => {
+    let cancelled = false;
 
-    setInviteUrl(`${window.location.origin}/room/${roomId}`);
-  }, [navigate, roomId]);
+    const verifyRoomAccess = async () => {
+      setRoomAccessStatus("checking");
+      setRoomAccessError("");
+      setIsRoomOwner(false);
+
+      const authToken = localStorage.getItem("token");
+      if (authToken) {
+        try {
+          const response = await getRoom(roomId, authToken);
+          if (cancelled) return;
+          setRoomName(response.data.roomName);
+          setIsRoomOwner(true);
+          setInviteUrl("");
+          setRoomAccessStatus("ready");
+          return;
+        } catch {
+          // A non-owner may still enter through a valid invitation.
+        }
+      }
+
+      if (!invitationToken) {
+        if (cancelled) return;
+        setRoomAccessStatus("denied");
+        setRoomAccessError("This room requires its owner account or a valid invitation link.");
+        return;
+      }
+
+      const displayName = guestDisplayName.trim();
+      if (!displayName || displayName.length > 40) {
+        if (cancelled) return;
+        setRoomAccessStatus("needs-name");
+        setRoomAccessError("Enter a display name of 1 to 40 characters.");
+        return;
+      }
+
+      try {
+        const response = await joinRoomWithInvite(roomId, invitationToken, displayName);
+        if (cancelled) return;
+        setRoomName(response.data.room.roomName);
+        setGuestDisplayName(response.data.displayName);
+        setInviteUrl(window.location.href);
+        setRoomAccessStatus("ready");
+      } catch (error) {
+        if (cancelled) return;
+        setRoomAccessStatus("denied");
+        setRoomAccessError(
+          error.response?.data?.message || "This invitation is invalid or has expired."
+        );
+      }
+    };
+
+    verifyRoomAccess();
+    return () => {
+      cancelled = true;
+    };
+  }, [roomId, invitationToken, guestDisplayName]);
 
   useEffect(() => {
     if (!toastMessage) return;
@@ -92,24 +163,26 @@ function Room() {
   }, [toastMessage]);
 
   useEffect(() => {
+    if (roomAccessStatus !== "ready") return undefined;
+
     const socket = io(SOCKET_URL, {
       transports: ["websocket", "polling"],
       withCredentials: true,
       reconnectionAttempts: 5,
       reconnectionDelay: 1000,
+      auth: {
+        roomId,
+        jwtToken: isRoomOwner ? localStorage.getItem("token") || "" : "",
+        inviteToken: isRoomOwner ? "" : invitationToken,
+        displayName: currentUserName,
+      },
     });
 
     socketRef.current = socket;
 
     const joinCurrentRoom = () => {
       if (!roomId) return;
-      socket.emit("joinRoom", {
-        roomId,
-        user: {
-          id: currentUserId,
-          username: currentUserName,
-        },
-      });
+      socket.emit("joinRoom", { roomId });
     };
 
     socket.on("connect", () => {
@@ -123,10 +196,22 @@ function Room() {
 
     socket.on("connect_error", (error) => {
       console.error("[socket] connect_error:", error.message);
+      setToastMessage(error.message || "Unable to join this room.");
     });
 
     socket.on("roomJoined", (data) => {
       console.log("[joinRoom] server acknowledged:", data);
+      if (!data?.hasCodeState && isRoomOwner) {
+        socket.emit("codeChange", {
+          roomId,
+          files: filesRef.current,
+          currentFile: currentFileRef.current,
+        });
+      }
+    });
+
+    socket.on("roomJoinError", (error) => {
+      setToastMessage(error?.message || "Unable to join this room.");
     });
 
     socket.on("receiveMessage", (data) => {
@@ -175,6 +260,7 @@ function Room() {
       socket.off("disconnect");
       socket.off("connect_error");
       socket.off("roomJoined");
+      socket.off("roomJoinError");
       socket.off("receiveMessage");
       socket.off("room_users");
       socket.off("user_joined");
@@ -183,7 +269,13 @@ function Room() {
       socket.disconnect();
       socketRef.current = null;
     };
-  }, [roomId, currentUserId, currentUserName]);
+  }, [
+    roomAccessStatus,
+    roomId,
+    invitationToken,
+    isRoomOwner,
+    currentUserName,
+  ]);
 
   const emitCodeState = (nextFiles, nextCurrentFile) => {
     const socket = socketRef.current;
@@ -241,10 +333,7 @@ function Room() {
     if (!files[fileName] && files[fileName] !== "") return;
 
     setCurrentFile(fileName);
-    socketRef.current?.emit("switchFile", {
-      roomId,
-      currentFile: fileName,
-    });
+    emitCodeState(files, fileName);
   };
 
   const handleCreateFile = (rawFileName) => {
@@ -259,11 +348,7 @@ function Room() {
 
     setFiles(nextFiles);
     setCurrentFile(fileName);
-
-    socketRef.current?.emit("createFile", {
-      roomId,
-      fileName,
-    });
+    emitCodeState(nextFiles, fileName);
   };
 
   const handleRenameFile = (oldFileName, rawNewFileName) => {
@@ -282,12 +367,7 @@ function Room() {
 
     setFiles(nextFiles);
     setCurrentFile(nextCurrentFile);
-
-    socketRef.current?.emit("renameFile", {
-      roomId,
-      oldFileName,
-      newFileName,
-    });
+    emitCodeState(nextFiles, nextCurrentFile);
   };
 
   const handleDeleteFile = (fileName) => {
@@ -302,11 +382,7 @@ function Room() {
 
     setFiles(nextFiles);
     setCurrentFile(nextCurrentFile);
-
-    socketRef.current?.emit("deleteFile", {
-      roomId,
-      fileName,
-    });
+    emitCodeState(nextFiles, nextCurrentFile);
   };
 
   const handleRun = async () => {
@@ -333,42 +409,85 @@ function Room() {
     }
   };
 
-  const handleCopyInvite = async () => {
-    if (!inviteUrl) return;
+  const resolveInviteUrl = async () => {
+    if (!isRoomOwner) {
+      return invitationToken ? window.location.href : "";
+    }
 
+    const token = localStorage.getItem("token");
+    if (!token) {
+      throw new Error("Log in as the room owner to create an invitation.");
+    }
+
+    const response = await createRoomInvite(roomId, token);
+    const appUrl =
+      import.meta.env.VITE_APP_URL?.trim() ||
+      (import.meta.env.PROD
+        ? "https://code-fusion-ai-beta.vercel.app"
+        : window.location.origin);
+    const url = new URL(`/room/${encodeURIComponent(roomId)}`, appUrl);
+    url.hash = `invite=${response.data.inviteToken}`;
+    const shareUrl = url.toString();
+    setInviteUrl(shareUrl);
+    return shareUrl;
+  };
+
+  const handleCopyInvite = async () => {
     try {
-      await navigator.clipboard.writeText(inviteUrl);
+      const shareUrl = await resolveInviteUrl();
+      if (!shareUrl) {
+        setToastMessage("A valid invitation link is required to share this room.");
+        return;
+      }
+
+      await navigator.clipboard.writeText(shareUrl);
       setToastMessage("Invite link copied!");
     } catch (error) {
       console.error("Failed to copy invite link", error);
-      setToastMessage("Unable to copy invite link.");
+      setToastMessage(error.response?.data?.message || error.message || "Unable to copy invite link.");
     }
   };
 
   const handleShareInvite = async () => {
-    if (!inviteUrl) return;
-
-    if (typeof navigator.share === "function") {
-      try {
+    try {
+      const shareUrl = await resolveInviteUrl();
+      if (!shareUrl) {
+        setToastMessage("A valid invitation link is required to share this room.");
+        return;
+      }
+      if (typeof navigator.share === "function") {
         await navigator.share({
           title: "Join this room",
-          url: inviteUrl,
+          url: shareUrl,
         });
         setToastMessage("Invite link shared!");
-      } catch (error) {
-        console.error("Share cancelled", error);
+      } else {
+        await navigator.clipboard.writeText(shareUrl);
+        setToastMessage("Invite link copied!");
       }
-      return;
+    } catch (error) {
+      console.error("Failed to share invite link", error);
+      setToastMessage(error.response?.data?.message || error.message || "Unable to share invite link.");
     }
+  };
 
-    handleCopyInvite();
+  const handleRevokeInvite = async () => {
+    try {
+      const token = localStorage.getItem("token");
+      await revokeRoomInvite(roomId, token);
+      setInviteUrl("");
+      setToastMessage("Room invitation revoked.");
+    } catch (error) {
+      console.error("Failed to revoke room invitation", error);
+      setToastMessage(error.response?.data?.message || "Unable to revoke invitation.");
+    }
   };
 
   const handleEditorMount = (editor) => {
     editorRef.current = editor;
 
     // Handle text selection
-    editor.onDidChangeCursorSelection((e) => {
+    editor.onDidChangeCursorSelection(() => {
       const selection = editor.getSelectedText();
       setSelectedCode(selection);
     });
@@ -379,12 +498,76 @@ function Room() {
     setIsAIOpen(true);
   };
 
+  if (roomAccessStatus !== "ready") {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[#1e1e1e] px-4 text-white">
+        <div className="w-full max-w-md rounded-xl border border-[#3c3c3c] bg-[#252526] p-6">
+          {roomAccessStatus === "checking" ? (
+            <p className="text-center text-[#cccccc]">Verifying room access…</p>
+          ) : roomAccessStatus === "needs-name" ? (
+            <form
+              onSubmit={(event) => {
+                event.preventDefault();
+                const name = guestDisplayName.trim();
+                if (!name || name.length > 40) {
+                  setRoomAccessError("Enter a display name of 1 to 40 characters.");
+                  return;
+                }
+                localStorage.setItem("roomGuestName", name);
+                setRoomAccessError("");
+                setGuestDisplayName(name);
+              }}
+            >
+              <h1 className="mb-2 text-lg font-semibold">Join {roomName || "this room"}</h1>
+              <p className="mb-4 text-sm text-[#a6a6a6]">
+                Choose a display name to collaborate as a guest.
+              </p>
+              <input
+                autoFocus
+                maxLength={40}
+                value={guestDisplayName}
+                onChange={(event) => setGuestDisplayName(event.target.value)}
+                placeholder="Display name"
+                className="mb-3 w-full rounded border border-[#3c3c3c] bg-[#1e1e1e] px-3 py-2 text-white outline-none focus:border-[#007acc]"
+              />
+              {roomAccessError ? (
+                <p className="mb-3 text-sm text-[#f48771]">{roomAccessError}</p>
+              ) : null}
+              <button
+                type="submit"
+                className="w-full rounded bg-[#0e639c] px-3 py-2 font-medium text-white hover:bg-[#1177bb]"
+              >
+                Join room
+              </button>
+            </form>
+          ) : (
+            <>
+              <h1 className="mb-2 text-lg font-semibold">Unable to join room</h1>
+              <p className="mb-4 text-sm text-[#f48771]">
+                {roomAccessError || "This invitation is invalid or has expired."}
+              </p>
+              <button
+                type="button"
+                onClick={() =>
+                  navigate(`/login?redirect=${encodeURIComponent(`/room/${roomId}`)}`)
+                }
+                className="w-full rounded bg-[#0e639c] px-3 py-2 font-medium text-white hover:bg-[#1177bb]"
+              >
+                Log in as the room owner
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="h-screen overflow-hidden bg-[#1e1e1e] text-white">
       <header className="flex h-11 items-center justify-between border-b border-[#2d2d30] bg-[#181818] px-4">
         <div className="min-w-0">
           <h1 className="truncate text-sm font-semibold text-[#e7e7e7]">
-            CodeFusion AI - Room {roomId}
+            CodeFusion AI - {roomName || `Room ${roomId}`}
           </h1>
         </div>
         <div className="flex items-center gap-3 text-xs text-[#a6a6a6]">
@@ -680,6 +863,8 @@ function Room() {
           inviteUrl={inviteUrl}
           onCopyInvite={handleCopyInvite}
           onShareInvite={handleShareInvite}
+          isRoomOwner={isRoomOwner}
+          onRevokeInvite={handleRevokeInvite}
           currentUserName={currentUserName}
         />
       </div>
